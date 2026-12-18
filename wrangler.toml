@@ -1,0 +1,3 @@
+name = "crypto-flow-market-agent"
+main = "worker/index.js"
+compatibility_date = "2026-12-18"
