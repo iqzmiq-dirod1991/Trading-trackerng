@@ -4,7 +4,20 @@ export default {
  async fetch(request,env){
   const url=new URL(request.url);
   if(request.method==="OPTIONS")return new Response(null,{headers:cors});
-  if(url.pathname==="/health")return json({ok:true,service:"Crypto Flow Worker",routes:["/whales","/chat"]});
+  if(url.pathname==="/health")return json({ok:true,service:"Crypto Flow Central Bridge",routes:["/market/api/v3/ticker/24hr","/market/api/v3/klines","/market/api/v3/depth","/market/api/v3/aggTrades","/whales","/chat"]});
+  if(url.pathname.startsWith("/market/api/v3/")&&request.method==="GET"){
+   const allowed=new Set(["ticker/24hr","klines","depth","aggTrades"]);
+   const endpoint=url.pathname.slice("/market/api/v3/".length);
+   if(!allowed.has(endpoint))return json({error:"Market endpoint is not allowed"},404);
+   const upstreamUrl=new URL("https://api.binance.com/api/v3/"+endpoint);
+   for(const [key,value] of url.searchParams)upstreamUrl.searchParams.set(key,value);
+   try{
+    const upstream=await fetch(upstreamUrl.toString(),{headers:{"Accept":"application/json"}});
+    const body=await upstream.text();
+    return new Response(body,{status:upstream.status,headers:{...cors,"Content-Type":"application/json; charset=utf-8","Cache-Control":"no-store","X-Crypto-Flow-Bridge":"binance-spot"}});
+   }catch(error){return json({error:"Binance market source unavailable",detail:error.message},502)}
+  }
+
   if(url.pathname==="/whales"&&request.method==="GET"){
    const items=[],sources=[];
    try{
