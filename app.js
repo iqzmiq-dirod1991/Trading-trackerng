@@ -1,252 +1,30 @@
 (() => {
-  "use strict";
-  const KEY = "trading-tracker-v1";
-  const $ = (id) => document.getElementById(id);
-  const nowLocal = () => {
-    const d = new Date();
-    d.setMinutes(d.getMinutes() - d.getTimezoneOffset());
-    return d.toISOString().slice(0, 16);
-  };
-  const blankState = () => ({ cash: 0, assets: {}, trades: [], orders: [], cashMoves: [] });
-  let state = loadState();
-
-  function loadState() {
-    try {
-      const raw = localStorage.getItem(KEY);
-      if (!raw) return blankState();
-      const parsed = JSON.parse(raw);
-      return {
-        cash: Number(parsed.cash) || 0,
-        assets: parsed.assets && typeof parsed.assets === "object" ? parsed.assets : {},
-        trades: Array.isArray(parsed.trades) ? parsed.trades : [],
-        orders: Array.isArray(parsed.orders) ? parsed.orders : [],
-        cashMoves: Array.isArray(parsed.cashMoves) ? parsed.cashMoves : []
-      };
-    } catch (e) {
-      console.error("تعذر قراءة البيانات المحفوظة", e);
-      return blankState();
-    }
-  }
-
-  function save() {
-    localStorage.setItem(KEY, JSON.stringify(state));
-    render();
-  }
-  const num = (v) => Number(v);
-  const money = (v) => num(v).toLocaleString("en-US", {minimumFractionDigits:2, maximumFractionDigits:4});
-  const qtyFmt = (v) => num(v).toLocaleString("en-US", {minimumFractionDigits:0, maximumFractionDigits:8});
-  const escapeHtml = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
-  const stamp = () => new Date().toISOString();
-  const id = () => (crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random().toString(16).slice(2));
-  const fmtDate = (s) => {
-    const d = new Date(s);
-    return Number.isNaN(d.getTime()) ? "—" : d.toLocaleString("en-GB", {dateStyle:"short", timeStyle:"short"});
-  };
-  const feeRate = () => num($("tradeFee").value) / 100;
-  const sideName = (side) => side === "buy" ? "شراء" : "بيع";
-
-  function notify(message, type = "success") {
-    const el = $("formMessage");
-    el.textContent = message;
-    el.className = "message " + type;
-  }
-
-  function calculatePreview() {
-    const price = num($("tradePrice").value);
-    const qty = num($("tradeQty").value);
-    const fee = num($("tradeFee").value) / 100;
-    if (!(price > 0 && qty > 0 && fee >= 0 && fee <= .1)) {
-      $("tradePreview").textContent = "أدخل السعر والكمية لعرض ملخص العملية.";
-      return;
-    }
-    const gross = price * qty;
-    const commission = gross * fee;
-    $("tradePreview").textContent = $("tradeSide").value === "buy"
-      ? "قيمة الشراء مع العمولة: " + money(gross + commission) + " USDT"
-      : "صافي البيع بعد العمولة: " + money(gross - commission) + " USDT";
-  }
-
-  function executeTrade(input) {
-    const side = input.side;
-    const symbol = String(input.symbol || "").trim().toUpperCase().replace(/[^A-Z0-9._-]/g, "");
-    const price = num(input.price), quantity = num(input.quantity), feePct = num(input.feePct);
-    const date = input.date || stamp();
-    if (!symbol || !(price > 0) || !(quantity > 0) || !(feePct >= 0 && feePct <= 10)) {
-      throw new Error("تحقق من الرمز والسعر والكمية ونسبة العمولة.");
-    }
-    const gross = price * quantity;
-    const fee = gross * feePct / 100;
-    const asset = state.assets[symbol] || { quantity:0, cost:0, average:0, currentPrice:null };
-    let realized = 0;
-    if (side === "buy") {
-      const totalCost = gross + fee;
-      if (state.cash + 1e-8 < totalCost) throw new Error("الرصيد النقدي غير كافٍ. سجّل إيداعاً أو راجع الرصيد.");
-      state.cash -= totalCost;
-      asset.quantity += quantity;
-      asset.cost += totalCost;
-      asset.average = asset.quantity > 0 ? asset.cost / asset.quantity : 0;
-    } else {
-      if (asset.quantity + 1e-10 < quantity) throw new Error("الكمية المتاحة من " + symbol + " غير كافية للبيع.");
-      const costOfSold = asset.average * quantity;
-      const netProceeds = gross - fee;
-      realized = netProceeds - costOfSold;
-      state.cash += netProceeds;
-      asset.quantity -= quantity;
-      asset.cost = Math.max(0, asset.average * asset.quantity);
-      if (asset.quantity < 1e-10) {
-        asset.quantity = 0;
-        asset.cost = 0;
-        asset.average = 0;
-      }
-    }
-    if (asset.quantity > 0) state.assets[symbol] = asset;
-    else delete state.assets[symbol];
-    const trade = {
-      id:id(), side, symbol, price, quantity, feePct, fee, gross,
-      cashEffect: side === "buy" ? -(gross + fee) : gross - fee,
-      realized, date, note:String(input.note || "").slice(0,160)
-    };
-    state.trades.unshift(trade);
-    save();
-    return trade;
-  }
-
-  function render() {
-    $("cashBalance").textContent = money(state.cash) + " USDT";
-    const assets = Object.entries(state.assets).filter(([,a]) => a.quantity > 0);
-    const totalCost = assets.reduce((s,[,a]) => s + a.cost, 0);
-    const realized = state.trades.reduce((s,t) => s + (t.side === "sell" ? t.realized : 0), 0);
-    const hasPrices = assets.some(([,a]) => num(a.currentPrice) > 0);
-    const marketValue = assets.reduce((s,[,a]) => s + (num(a.currentPrice) > 0 ? num(a.currentPrice) * a.quantity : 0), 0);
-    $("openCost").textContent = money(totalCost) + " USDT";
-    $("realizedPnl").textContent = (realized >= 0 ? "+" : "") + money(realized) + " USDT";
-    $("realizedPnl").className = realized >= 0 ? "positive" : "negative";
-    $("marketValue").textContent = hasPrices ? money(marketValue) + " USDT" : "—";
-    $("assetsBody").innerHTML = assets.length ? assets.map(([symbol,a]) => {
-      const value = num(a.currentPrice) > 0 ? num(a.currentPrice) * a.quantity : null;
-      const pnl = value === null ? null : value - a.cost;
-      return '<tr><td><span class="symbol">' + escapeHtml(symbol) + '</span></td><td>' + qtyFmt(a.quantity) + '</td><td>' + money(a.average) + '</td><td>' + money(a.cost) + '</td><td><input class="price-edit" data-price="' + escapeHtml(symbol) + '" type="number" min="0" step="any" placeholder="أدخل السعر" value="' + (num(a.currentPrice) > 0 ? escapeHtml(a.currentPrice) : "") + '"></td><td>' + (value === null ? "—" : money(value)) + '</td><td class="' + (pnl === null ? "" : pnl >= 0 ? "positive" : "negative") + '">' + (pnl === null ? "—" : (pnl >= 0 ? "+" : "") + money(pnl)) + '</td><td>—</td></tr>';
-    }).join("") : '<tr><td colspan="8" class="empty">لا توجد مراكز مفتوحة حالياً.</td></tr>';
-
-    $("historyBody").innerHTML = state.trades.length ? state.trades.map(t =>
-      '<tr><td>' + fmtDate(t.date) + '</td><td class="' + (t.side === "buy" ? "positive" : "negative") + '">' + sideName(t.side) + '</td><td><span class="symbol">' + escapeHtml(t.symbol) + '</span></td><td>' + money(t.price) + '</td><td>' + qtyFmt(t.quantity) + '</td><td>' + money(t.fee) + '</td><td>' + money(t.side === "buy" ? t.gross + t.fee : t.gross - t.fee) + '</td><td class="' + (t.realized >= 0 ? "positive" : "negative") + '">' + (t.side === "sell" ? (t.realized >= 0 ? "+" : "") + money(t.realized) : "—") + '</td></tr>'
-    ).join("") : '<tr><td colspan="8" class="empty">لا توجد عمليات مسجلة.</td></tr>';
-
-    $("ordersList").innerHTML = state.orders.length ? state.orders.map(o =>
-      '<div class="order-row"><span><b>' + sideName(o.side) + ' ' + escapeHtml(o.symbol) + '</b> · سعر ' + money(o.price) + ' · كمية ' + qtyFmt(o.quantity) + '</span><span class="order-actions"><button class="mini-btn" data-execute-order="' + o.id + '">تسجيل كمنفذ</button><button class="mini-btn delete" data-delete-order="' + o.id + '">حذف</button></span></div>'
-    ).join("") : '<p class="empty">لا توجد أوامر معلقة.</p>';
-  }
-
-  $("tradeDate").value = nowLocal();
-  ["tradePrice","tradeQty","tradeFee","tradeSide"].forEach(k => $(k).addEventListener("input", calculatePreview));
-  $("tradeForm").addEventListener("submit", (e) => {
-    e.preventDefault();
-    try {
-      const trade = executeTrade({
-        side:$("tradeSide").value, symbol:$("tradeSymbol").value,
-        price:$("tradePrice").value, quantity:$("tradeQty").value,
-        feePct:$("tradeFee").value, date:new Date($("tradeDate").value).toISOString(),
-        note:$("tradeNote").value
-      });
-      notify("تم تسجيل " + sideName(trade.side) + " " + trade.symbol + " بنجاح.");
-      $("tradeForm").reset();
-      $("tradeFee").value = "0.1";
-      $("tradeDate").value = nowLocal();
-      calculatePreview();
-    } catch (err) { notify(err.message, "error"); }
-  });
-
-  $("assetsBody").addEventListener("change", (e) => {
-    const symbol = e.target.dataset.price;
-    if (!symbol) return;
-    const price = num(e.target.value);
-    if (!(price > 0)) {
-      state.assets[symbol].currentPrice = null;
-    } else state.assets[symbol].currentPrice = price;
-    save();
-  });
-
-  $("orderForm").addEventListener("submit", (e) => {
-    e.preventDefault();
-    const symbol = $("orderSymbol").value.trim().toUpperCase().replace(/[^A-Z0-9._-]/g, "");
-    const price = num($("orderPrice").value), quantity = num($("orderQty").value);
-    if (!symbol || !(price > 0) || !(quantity > 0)) return;
-    state.orders.unshift({id:id(), side:$("orderSide").value, symbol, price, quantity, date:stamp()});
-    save(); $("orderForm").reset();
-  });
-
-  $("ordersList").addEventListener("click", (e) => {
-    const executeId = e.target.dataset.executeOrder;
-    const deleteId = e.target.dataset.deleteOrder;
-    if (executeId) {
-      const order = state.orders.find(o => o.id === executeId);
-      if (!order) return;
-      try {
-        executeTrade({side:order.side, symbol:order.symbol, price:order.price, quantity:order.quantity, feePct:num($("tradeFee").value), date:stamp(), note:"تنفيذ أمر معلق"});
-        state.orders = state.orders.filter(o => o.id !== executeId);
-        save(); notify("تم تسجيل الأمر كعملية منفذة بعمولة افتراضية 0.1%. راجع العمولة إذا كانت مختلفة.");
-      } catch (err) { notify(err.message, "error"); }
-    } else if (deleteId) {
-      state.orders = state.orders.filter(o => o.id !== deleteId);
-      save();
-    }
-  });
-
-  $("cashForm").addEventListener("submit", (e) => {
-    e.preventDefault();
-    const amount = num($("cashAmount").value);
-    const type = $("cashType").value;
-    if (!(amount > 0)) return;
-    if (type === "withdraw" && state.cash + 1e-8 < amount) {
-      notify("الرصيد النقدي لا يكفي لهذا السحب.", "error"); return;
-    }
-    state.cash += type === "deposit" ? amount : -amount;
-    state.cashMoves.unshift({id:id(), type, amount, note:$("cashNote").value, date:stamp()});
-    save(); $("cashForm").reset(); notify(type === "deposit" ? "تم تسجيل الإيداع." : "تم تسجيل السحب.");
-  });
-
-  $("backupBtn").addEventListener("click", () => {
-    const blob = new Blob([JSON.stringify({format:"trading-tracker-backup-v1", exportedAt:stamp(), state}, null, 2)], {type:"application/json"});
-    downloadBlob(blob, "trading-tracker-backup.json");
-  });
-  $("restoreInput").addEventListener("change", async (e) => {
-    const file = e.target.files && e.target.files[0];
-    if (!file) return;
-    try {
-      const data = JSON.parse(await file.text());
-      const restored = data.state || data;
-      if (!restored || !Array.isArray(restored.trades) || !restored.assets || !Array.isArray(restored.orders)) throw new Error("صيغة النسخة الاحتياطية غير صحيحة.");
-      if (!confirm("استعادة النسخة ستستبدل البيانات الحالية. هل تريد المتابعة؟")) return;
-      state = {cash:num(restored.cash), assets:restored.assets, trades:restored.trades, orders:restored.orders, cashMoves:Array.isArray(restored.cashMoves) ? restored.cashMoves : []};
-      save(); notify("تمت استعادة النسخة الاحتياطية.");
-    } catch (err) { notify(err.message || "تعذرت قراءة الملف.", "error"); }
-    finally { e.target.value = ""; }
-  });
-  $("restoreBtn").addEventListener("click", () => $("restoreInput").click());
-
-  $("exportCsvBtn").addEventListener("click", () => {
-    const rows = [["Date","Side","Symbol","Price","Quantity","Fee USDT","Gross USDT","Net/Cost USDT","Realized PnL USDT","Note"]];
-    state.trades.slice().reverse().forEach(t => rows.push([t.date,t.side,t.symbol,t.price,t.quantity,t.fee,t.gross,t.side === "buy" ? t.gross+t.fee : t.gross-t.fee,t.side === "sell" ? t.realized : "",t.note || ""]));
-    const csv = "\uFEFF" + rows.map(row => row.map(v => '"' + String(v ?? "").replace(/"/g,'""') + '"').join(",")).join("\r\n");
-    downloadBlob(new Blob([csv], {type:"text/csv;charset=utf-8"}), "trading-tracker-trades.csv");
-  });
-  function downloadBlob(blob, filename) {
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a"); a.href = url; a.download = filename; a.click();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
-  }
-
-  $("resetBtn").addEventListener("click", () => {
-    if (!confirm("سيتم حذف جميع الصفقات والأرصدة والأوامر من هذا الجهاز. خذ نسخة احتياطية أولاً. هل أنت متأكد؟")) return;
-    state = blankState(); save(); notify("تم مسح بيانات التطبيق.");
-  });
-  $("addTradeShortcut").addEventListener("click", () => {
-    $("tradeSymbol").focus();
-    $("tradeForm").scrollIntoView({behavior:"smooth", block:"center"});
-  });
-
-  if ("serviceWorker" in navigator && location.protocol.startsWith("http")) {
-    window.addEventListener("load", () => navigator.serviceWorker.register("./sw.js").catch(err => console.warn("Service worker:", err)));
-  }
-  render();
+"use strict";
+const $=id=>document.getElementById(id), API="https://api.binance.com", WS="wss://stream.binance.com:9443/stream?streams=";
+let pair="SOLUSDT", interval="15m", candles=[], trades=[], depth=null, socket=null, reconnectTimer=null, lastTradeTime=0, reconnects=0;
+const fmt=(n,d=2)=>Number(n).toLocaleString("en-US",{minimumFractionDigits:d,maximumFractionDigits:d});
+const short=n=>{n=Number(n);return n>=1e9?(n/1e9).toFixed(2)+"B":n>=1e6?(n/1e6).toFixed(2)+"M":n>=1e3?(n/1e3).toFixed(2)+"K":fmt(n,2)};
+const priceFmt=n=>Number(n)>=100?fmt(n,2):Number(n)>=1?fmt(n,3):fmt(n,5);
+const setStatus=(s,t)=>{$("connection").className="connection "+t;$("connection").lastChild.textContent=" "+s};
+async function get(path){const r=await fetch(API+path,{cache:"no-store"});if(!r.ok)throw Error("HTTP "+r.status);return r.json()}
+async function ticker(symbol){return get("/api/v3/ticker/24hr?symbol="+symbol)}
+async function loadMarketCards(){for(const [s,p,c] of [["BTCUSDT","btcPrice","btcChange"],["ETHUSDT","ethPrice","ethChange"],["SOLUSDT","solPrice","solChange"]]){try{const x=await ticker(s);$(p).textContent="$"+priceFmt(x.lastPrice);$(c).textContent=(Number(x.priceChangePercent)>=0?"+":"")+fmt(x.priceChangePercent,2)+"% · 24 ساعة";$(c).className=Number(x.priceChangePercent)>=0?"green-text":"red-text"}catch(e){$(p).textContent="غير متاح"}}$("marketStatus").textContent="Binance Spot";$("marketStatus").style.fontSize="16px"}
+async function loadPair(){try{const [t,k,d,a]=await Promise.all([ticker(pair),get("/api/v3/klines?symbol="+pair+"&interval="+interval+"&limit=180"),get("/api/v3/depth?symbol="+pair+"&limit=20"),get("/api/v3/aggTrades?symbol="+pair+"&limit=500")]);candles=k.map(x=>({time:x[0],open:+x[1],high:+x[2],low:+x[3],close:+x[4],volume:+x[5],quote:+x[7],takerBuy:+x[10]}));depth=d;trades=a.map(normalizeTrade);$("lastPrice").textContent="$"+priceFmt(t.lastPrice);$("priceChange").textContent=(+t.priceChangePercent>=0?"+":"")+fmt(t.priceChangePercent,2)+"%";$("priceChange").className=+t.priceChangePercent>=0?"green-text":"red-text";$("pairMeta").textContent="24h حجم "+short(t.quoteVolume)+" USDT · أعلى "+priceFmt(t.highPrice)+" · أدنى "+priceFmt(t.lowPrice);$("tfLabel").textContent=interval;renderAll();setStatus("متصل · Binance Spot","ok");connectSocket()}catch(e){setStatus("تعذر جلب بيانات Binance","bad");console.error(e)}}
+function normalizeTrade(t){return {id:t.a,price:+t.p,qty:+t.q,value:+t.p*+t.q,buyerMaker:t.m,time:t.T}}
+function renderAll(){drawChart();renderLevels();renderDepth();renderFlow();renderWhales()}
+function drawChart(){const c=$("priceChart"),ctx=c.getContext("2d"),w=c.clientWidth,h=c.clientHeight,ratio=devicePixelRatio||1;c.width=w*ratio;c.height=h*ratio;ctx.scale(ratio,ratio);ctx.clearRect(0,0,w,h);if(!candles.length)return;const pad={l:8,r:62,t:12,b:22},cw=w-pad.l-pad.r,ch=h-pad.t-pad.b;const min=Math.min(...candles.map(x=>x.low)),max=Math.max(...candles.map(x=>x.high)),span=max-min||1;const y=v=>pad.t+(max-v)/span*ch;ctx.font="10px Arial";ctx.strokeStyle="#263950";ctx.fillStyle="#91a6bf";ctx.lineWidth=1;for(let i=0;i<=4;i++){let yy=pad.t+ch*i/4;ctx.beginPath();ctx.moveTo(pad.l,yy);ctx.lineTo(w-pad.r,yy);ctx.stroke();ctx.fillText(priceFmt(max-span*i/4),w-pad.r+6,yy+3)}const step=cw/candles.length,bw=Math.max(2,step*.62);candles.forEach((v,i)=>{const x=pad.l+i*step+step/2,up=v.close>=v.open;ctx.strokeStyle=up?"#25c995":"#ff667a";ctx.fillStyle=ctx.strokeStyle;ctx.beginPath();ctx.moveTo(x,y(v.high));ctx.lineTo(x,y(v.low));ctx.stroke();const top=y(Math.max(v.open,v.close)),bot=y(Math.min(v.open,v.close));ctx.fillRect(x-bw/2,top,bw,Math.max(1,bot-top))});const last=candles[candles.length-1].close;ctx.setLineDash([4,4]);ctx.strokeStyle="#69a8ff";ctx.beginPath();ctx.moveTo(pad.l,y(last));ctx.lineTo(w-pad.r,y(last));ctx.stroke();ctx.setLineDash([])}
+function renderLevels(){if(!candles.length)return;const pivots=[];for(let i=2;i<candles.length-2;i++){const c=candles[i];if(c.high>candles[i-1].high&&c.high>candles[i-2].high&&c.high>candles[i+1].high&&c.high>candles[i+2].high)pivots.push({v:c.high,type:"r"});if(c.low<candles[i-1].low&&c.low<candles[i-2].low&&c.low<candles[i+1].low&&c.low<candles[i+2].low)pivots.push({v:c.low,type:"s"})}const current=candles[candles.length-1].close,res=pivots.filter(x=>x.type==="r"&&x.v>current).sort((a,b)=>a.v-b.v)[0],sup=pivots.filter(x=>x.type==="s"&&x.v<current).sort((a,b)=>b.v-a.v)[0];$("resistance").textContent=res?"$"+priceFmt(res.v):"غير محدد";$("support").textContent=sup?"$"+priceFmt(sup.v):"غير محدد";$("levelPrice").textContent="$"+priceFmt(current);$("levelHint").textContent="من قمم وقيعان محورية ضمن "+candles.length+" شمعة ("+interval+"). لا تُعد مناطق دعم/مقاومة مؤكدة حتى يظهر تفاعل السعر معها."}
+function renderDepth(){if(!depth)return;const bids=depth.bids.map(x=>[+x[0],+x[1]]),asks=depth.asks.map(x=>[+x[0],+x[1]]),bv=bids.reduce((s,x)=>s+x[0]*x[1],0),av=asks.reduce((s,x)=>s+x[0]*x[1],0),sum=bv+av||1,share=bv/sum*100;$("bidShare").textContent=fmt(share,1)+"%";$("askShare").textContent=fmt(100-share,1)+"%";$("bidBar").style.width=share+"%";const render=(arr,id)=>$(id).innerHTML=arr.slice(0,10).map(x=>'<div class="book-row" style="color:var(--'+(id==="bids"?"green":"red")+' );--w:'+Math.min(100,x[0]*x[1]/Math.max(...arr.map(z=>z[0]*z[1]))*100)+'%"><span>'+priceFmt(x[0])+'</span><span>'+short(x[1])+'</span><span>'+short(x[0]*x[1])+'</span></div>').join("");render(bids,"bids");render(asks,"asks")}
+function renderFlow(){if(!candles.length)return;const buy=candles.reduce((s,c)=>s+c.takerBuy*c.close,0),total=candles.reduce((s,c)=>s+c.quote,0),sell=Math.max(0,total-buy),cvd=buy-sell;let obv=0;for(let i=1;i<candles.length;i++)obv+=candles[i].close>candles[i-1].close?candles[i].volume:candles[i].close<candles[i-1].close?-candles[i].volume:0;$("buyVolume").textContent=short(buy)+" USDT";$("sellVolume").textContent=short(sell)+" USDT";$("cvd").textContent=(cvd>=0?"+":"")+short(cvd)+" USDT";$("cvd").className=cvd>=0?"green-text":"red-text";$("obv").textContent=short(obv);$("flowBias").textContent=cvd>0?"ضغط شراء أعلى":cvd<0?"ضغط بيع أعلى":"متوازن";$("flowBias").className=cvd>0?"green-text":cvd<0?"red-text":""}
+function renderWhales(){const big=trades.filter(t=>t.value>=Math.max(25000,median(trades.map(x=>x.value))*8)).sort((a,b)=>b.time-a.time).slice(0,18);$("whaleRows").innerHTML=big.length?big.map(t=>'<tr><td>'+new Date(t.time).toLocaleTimeString("en-GB")+'</td><td class="'+(t.buyerMaker?"sell":"buy")+'">'+(t.buyerMaker?"بيع taker":"شراء taker")+'</td><td>'+priceFmt(t.price)+'</td><td>'+short(t.qty)+'</td><td>'+short(t.value)+'</td><td>صفقة كبيرة نسبياً</td></tr>').join(""):'<tr><td colspan="6" class="empty">لا توجد صفقات تتجاوز عتبة الرصد الحالية.</td></tr>'}
+function median(a){if(!a.length)return 0;const x=[...a].sort((m,n)=>m-n);return x[Math.floor(x.length/2)]}
+function connectSocket(){if(socket)socket.close();clearTimeout(reconnectTimer);const streams=pair.toLowerCase()+"@trade/"+pair.toLowerCase()+"@depth20@100ms";socket=new WebSocket(WS+streams);socket.onopen=()=>{reconnects=0;setStatus("متصل · بث مباشر","ok")};socket.onmessage=e=>{const msg=JSON.parse(e.data),d=msg.data;if(msg.stream.endsWith("@trade")){const t=normalizeTrade(d);if(!trades.some(x=>x.id===t.id)){trades.push(t);if(trades.length>800)trades.shift();const current=candles[candles.length-1];if(current){current.close=t.price;current.high=Math.max(current.high,t.price);current.low=Math.min(current.low,t.price);current.volume+=t.qty;current.quote+=t.value;if(!t.buyerMaker)current.takerBuy+=t.qty} $("lastPrice").textContent="$"+priceFmt(t.price);renderFlow();renderWhales();drawChart()}}else if(msg.stream.endsWith("@depth20@100ms")){depth=d;renderDepth()}};socket.onerror=()=>setStatus("انقطاع البث","bad");socket.onclose=()=>{setStatus("إعادة الاتصال...","bad");reconnectTimer=setTimeout(connectSocket,Math.min(15000,1500*Math.pow(2,reconnects++))) }}
+async function loadBybit(){try{const r=await fetch("https://api.bybit.com/v5/market/tickers?category=spot&symbol="+pair),j=await r.json();if(j.retCode!==0)throw Error(j.retMsg);const p=j.result.list[0].lastPrice;$("exchanges").innerHTML='<div class="exchange-row"><span>Binance Spot</span><b>$'+priceFmt($("lastPrice").textContent.replace("$",""))+'</b></div><div class="exchange-row"><span>Bybit Spot</span><b>$'+priceFmt(p)+'</b></div><div class="exchange-row"><span>فرق السعر</span><b>'+fmt((Number($("lastPrice").textContent.replace("$",""))/Number(p)-1)*100,3)+'%</b></div>'}catch(e){$("exchanges").innerHTML='<div class="exchange-row"><span>Binance Spot</span><b>متصل</b></div><div class="exchange-row"><span>Bybit Spot</span><b>غير متاح حالياً</b></div>'}}
+async function refreshAll(){if(socket){socket.close();socket=null}await loadMarketCards();await loadPair();loadBybit()}
+$("pair").addEventListener("change",e=>{pair=e.target.value;refreshAll()});
+$("timeframes").addEventListener("click",e=>{const b=e.target.closest("button[data-tf]");if(!b)return;interval=b.dataset.tf;document.querySelectorAll("#timeframes button").forEach(x=>x.classList.toggle("active",x===b));loadPair()});
+$("refresh").addEventListener("click",refreshAll);
+window.addEventListener("resize",drawChart);
+refreshAll();setInterval(loadMarketCards,30000);setInterval(loadBybit,45000);setInterval(()=>{get("/api/v3/klines?symbol="+pair+"&interval="+interval+"&limit=180").then(k=>{candles=k.map(x=>({time:x[0],open:+x[1],high:+x[2],low:+x[3],close:+x[4],volume:+x[5],quote:+x[7],takerBuy:+x[10]}));renderAll()}).catch(()=>{})},60000);
+if("serviceWorker"in navigator&&location.protocol.startsWith("http"))addEventListener("load",()=>navigator.serviceWorker.register("./sw.js").catch(()=>{}));
 })();
