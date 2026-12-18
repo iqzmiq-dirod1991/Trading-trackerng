@@ -125,7 +125,7 @@
     $("assetsBody").innerHTML = assets.length ? assets.map(([symbol,a]) => {
       const value = num(a.currentPrice) > 0 ? num(a.currentPrice) * a.quantity : null;
       const pnl = value === null ? null : value - a.cost;
-      return '<tr><td><span class="symbol">' + escapeHtml(symbol) + '</span></td><td>' + qtyFmt(a.quantity) + '</td><td>' + money(a.average) + '</td><td>' + money(a.cost) + '</td><td><input class="price-edit" data-price="' + escapeHtml(symbol) + '" type="number" min="0" step="any" placeholder="أدخل السعر" value="' + (num(a.currentPrice) > 0 ? escapeHtml(a.currentPrice) : "") + '"></td><td>' + (value === null ? "—" : money(value)) + '</td><td class="' + (pnl === null ? "" : pnl >= 0 ? "positive" : "negative") + '">' + (pnl === null ? "—" : (pnl >= 0 ? "+" : "") + money(pnl)) + '</td><td><button class="mini-btn delete" data-remove-asset="' + escapeHtml(symbol) + '" title="حذف الأصل من العرض إذا كانت كميته صفراً">×</button></td></tr>';
+      return '<tr><td><span class="symbol">' + escapeHtml(symbol) + '</span></td><td>' + qtyFmt(a.quantity) + '</td><td>' + money(a.average) + '</td><td>' + money(a.cost) + '</td><td><input class="price-edit" data-price="' + escapeHtml(symbol) + '" type="number" min="0" step="any" placeholder="أدخل السعر" value="' + (num(a.currentPrice) > 0 ? escapeHtml(a.currentPrice) : "") + '"></td><td>' + (value === null ? "—" : money(value)) + '</td><td class="' + (pnl === null ? "" : pnl >= 0 ? "positive" : "negative") + '">' + (pnl === null ? "—" : (pnl >= 0 ? "+" : "") + money(pnl)) + '</td><td>—</td></tr>';
     }).join("") : '<tr><td colspan="8" class="empty">لا توجد مراكز مفتوحة حالياً.</td></tr>';
 
     $("historyBody").innerHTML = state.trades.length ? state.trades.map(t =>
@@ -182,7 +182,7 @@
       const order = state.orders.find(o => o.id === executeId);
       if (!order) return;
       try {
-        executeTrade({side:order.side, symbol:order.symbol, price:order.price, quantity:order.quantity, feePct:0.1, date:stamp(), note:"تنفيذ أمر معلق"});
+        executeTrade({side:order.side, symbol:order.symbol, price:order.price, quantity:order.quantity, feePct:num($("tradeFee").value), date:stamp(), note:"تنفيذ أمر معلق"});
         state.orders = state.orders.filter(o => o.id !== executeId);
         save(); notify("تم تسجيل الأمر كعملية منفذة بعمولة افتراضية 0.1%. راجع العمولة إذا كانت مختلفة.");
       } catch (err) { notify(err.message, "error"); }
