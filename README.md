@@ -42,3 +42,12 @@
 - The AI chat proxies requests through the Worker to OpenAI. Set `OPENAI_API_KEY` as a Cloudflare Worker secret; optionally set `OPENAI_MODEL`. The key must never be embedded in the Android app or repository.
 - In the app, save the deployed Worker HTTPS URL in the AI panel. Text chat uses current visible market context; speech input/output depends on browser speech support.
 - This is an on-demand conversational analyst with periodic in-app refresh of whale feeds, not an autonomous 24/7 background agent or push-alert service. Background monitoring and notifications require a deployed scheduled Worker plus a notification destination.
+
+
+## Central bridge (web + Android)
+- The same frontend code is packaged for the website and Android APK; both can use one Cloudflare Worker URL as the shared market-data gateway.
+- Configure the Worker URL in the central bridge field in the app/site. The client checks `/health` and routes Binance REST market reads through `/market/api/v3/*`.
+- The Worker only proxies the explicitly allowed public Binance Spot endpoints: ticker/24hr, klines, depth, and aggTrades. It does not accept arbitrary proxy URLs and requires no paid API key.
+- On bridge failure, the client falls back to Binance's public REST API directly. WebSocket trade/depth streaming and Bybit comparison remain direct public connections in this version.
+- The bridge centralizes data access; it does not yet synchronize personal watchlists or alert preferences between different devices. That requires a shared storage binding (e.g. Cloudflare KV) and a separate account/identity design.
+- The optional AI chat route still requires an OpenAI API key; it is not needed for the free market-data bridge.
