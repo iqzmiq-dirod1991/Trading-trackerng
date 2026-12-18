@@ -33,3 +33,12 @@
 3. إضافة Open Interest وFunding Rate ومصادر مشتقات موثوقة.
 4. تنبيهات قابلة للضبط وتخزين إعدادات المستخدم.
 5. اختبار Android ثم التغليف إلى APK.
+
+## On-chain whale monitor and AI assistant (new)
+- Cloudflare Worker source: `worker/index.js`; deploy with `wrangler deploy`.
+- BTC feed reads recent pending transactions from mempool.space and flags transactions whose aggregate outputs meet the 25 BTC threshold. This is an on-chain transaction-size alert, not an identified wallet owner or proof of exchange flow.
+- ETH feed reads latest public transactions from Blockscout and flags transfers of at least 100 ETH. Provider availability and transaction indexing may vary.
+- Solana is explicitly not connected in this build; a dedicated indexed provider and credentials are required for reliable large-wallet/transfer classification.
+- The AI chat proxies requests through the Worker to OpenAI. Set `OPENAI_API_KEY` as a Cloudflare Worker secret; optionally set `OPENAI_MODEL`. The key must never be embedded in the Android app or repository.
+- In the app, save the deployed Worker HTTPS URL in the AI panel. Text chat uses current visible market context; speech input/output depends on browser speech support.
+- This is an on-demand conversational analyst with periodic in-app refresh of whale feeds, not an autonomous 24/7 background agent or push-alert service. Background monitoring and notifications require a deployed scheduled Worker plus a notification destination.
