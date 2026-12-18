@@ -222,8 +222,7 @@
     } catch (err) { notify(err.message || "تعذرت قراءة الملف.", "error"); }
     finally { e.target.value = ""; }
   });
-  $("backupBtn").addEventListener("contextmenu", (e) => { e.preventDefault(); $("restoreInput").click(); });
-  $("backupBtn").title = "اضغط مطولاً أو بزر الفأرة الأيمن لاستعادة نسخة JSON";
+  $("restoreBtn").addEventListener("click", () => $("restoreInput").click());
 
   $("exportCsvBtn").addEventListener("click", () => {
     const rows = [["Date","Side","Symbol","Price","Quantity","Fee USDT","Gross USDT","Net/Cost USDT","Realized PnL USDT","Note"]];
