@@ -9,13 +9,19 @@ export default {
    const allowed=new Set(["ticker/24hr","klines","depth","aggTrades"]);
    const endpoint=url.pathname.slice("/market/api/v3/".length);
    if(!allowed.has(endpoint))return json({error:"Market endpoint is not allowed"},404);
-   const upstreamUrl=new URL("https://data-api.binance.vision/api/v3/"+endpoint);
-   for(const [key,value] of url.searchParams)upstreamUrl.searchParams.set(key,value);
-   try{
-    const upstream=await fetch(upstreamUrl.toString(),{headers:{"Accept":"application/json"}});
-    const body=await upstream.text();
-    return new Response(body,{status:upstream.status,headers:{...cors,"Content-Type":"application/json; charset=utf-8","Cache-Control":"no-store","X-Crypto-Flow-Bridge":"binance-spot"}});
-   }catch(error){return json({error:"Binance market source unavailable",detail:error.message},502)}
+   const hosts=["https://api1.binance.com","https://api2.binance.com","https://api3.binance.com","https://api4.binance.com","https://data-api.binance.vision"];
+   const attempts=[];
+   for(const host of hosts){
+    const upstreamUrl=new URL(host+"/api/v3/"+endpoint);
+    for(const [key,value] of url.searchParams)upstreamUrl.searchParams.set(key,value);
+    try{
+     const upstream=await fetch(upstreamUrl.toString(),{headers:{"Accept":"application/json","User-Agent":"Mozilla/5.0 Crypto-Flow-Bridge/1.0"},cf:{cacheTtl:0,cacheEverything:false}});
+     const body=await upstream.text();
+     attempts.push({host,status:upstream.status});
+     if(upstream.ok)return new Response(body,{status:upstream.status,headers:{...cors,"Content-Type":"application/json; charset=utf-8","Cache-Control":"no-store","X-Crypto-Flow-Bridge":"binance-spot"}});
+    }catch(error){attempts.push({host,error:error.message});}
+   }
+   return json({error:"All Binance market endpoints rejected or failed the request",attempts},502);
   }
 
   if(url.pathname==="/whales"&&request.method==="GET"){
