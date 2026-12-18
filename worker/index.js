@@ -73,19 +73,54 @@ export default {
   }
 
   if(url.pathname==="/whales"&&request.method==="GET"){
-   const items=[],sources=[];
+   const items=[],sources=[],checks={};
+   const add=(chain,asset,amount,hash,note,blockTime=null)=>items.push({chain,asset,amount:Number(amount).toFixed(asset==="BTC"?4:asset==="ETH"?3:2),hash,note,blockTime});
+   // Bitcoin: pending mempool transactions. Gross outputs are not a unique wallet transfer.
    try{
-    const ids=await fetch("https://mempool.space/api/mempool/recent").then(r=>{if(!r.ok)throw Error("mempool "+r.status);return r.json()});
-    const txs=await Promise.all(ids.slice(0,18).map(x=>fetch("https://mempool.space/api/tx/"+x.txid).then(r=>r.ok?r.json():null).catch(()=>null)));
-    for(const tx of txs){if(!tx)continue;const sats=(tx.vout||[]).reduce((s,o)=>s+Number(o.value||0),0),btc=sats/1e8;if(btc>=25)items.push({chain:"Bitcoin",asset:"BTC",amount:btc.toFixed(4),hash:tx.txid,note:"تحويل كبير معلّق في mempool · إجمالي المخرجات"})}
-    sources.push("mempool.space · BTC pending");
-   }catch(e){sources.push("BTC unavailable: "+e.message)}
+    const r=await fetch("https://mempool.space/api/mempool/recent");
+    if(!r.ok)throw Error("HTTP "+r.status);
+    const ids=await r.json();
+    const txs=await Promise.all((ids||[]).slice(0,25).map(x=>fetch("https://mempool.space/api/tx/"+x.txid).then(z=>z.ok?z.json():null).catch(()=>null)));
+    let found=0;
+    for(const tx of txs){if(!tx)continue;const btc=(tx.vout||[]).reduce((s,o)=>s+Number(o.value||0),0)/1e8;if(btc>=25){add("Bitcoin","BTC",btc,tx.txid,"تحويل معلّق كبير؛ مجموع المخرجات الإجمالي وقد يشمل الفكة");found++}}
+    sources.push("BTC mempool.space: OK · "+found+" large pending");
+    checks.BTC={ok:true,scanned:txs.filter(Boolean).length,threshold:"25 BTC gross outputs"};
+   }catch(e){sources.push("BTC unavailable: "+e.message);checks.BTC={ok:false,error:e.message}}
+   // Ethereum: try Blockscout first, then public JSON-RPC latest block.
    try{
-    const data=await fetch("https://eth.blockscout.com/api/v2/transactions").then(r=>{if(!r.ok)throw Error("Blockscout "+r.status);return r.json()});
-    for(const tx of (data.items||[])){const eth=Number(tx.value||0)/1e18;if(eth>=100)items.push({chain:"Ethereum",asset:"ETH",amount:eth.toFixed(3),hash:tx.hash,note:"تحويل كبير مؤكد/حديث · القيمة الأصلية"})}
-    sources.push("Blockscout · ETH latest transactions");
-   }catch(e){sources.push("ETH unavailable: "+e.message)}
-   return json({items:items.sort((a,b)=>Number(b.amount)-Number(a.amount)).slice(0,35),sources,generatedAt:new Date().toISOString(),solana:"not connected: requires a dedicated indexed data provider"});
+    let found=0,provider="Blockscout";
+    try{
+     const r=await fetch("https://eth.blockscout.com/api/v2/transactions",{headers:{accept:"application/json"}});
+     if(!r.ok)throw Error("HTTP "+r.status);
+     const data=await r.json();
+     for(const tx of (data.items||[])){const eth=Number(tx.value||0)/1e18;if(eth>=100){add("Ethereum","ETH",eth,tx.hash,"تحويل حديث؛ القيمة الأصلية فقط");found++}}
+    }catch(first){
+     provider="public Ethereum RPC fallback";
+     const rpcUrls=["https://ethereum-rpc.publicnode.com","https://eth.llamarpc.com"];
+     let lastError=first.message,block=null;
+     for(const rpc of rpcUrls){try{
+      const rr=await fetch(rpc,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({jsonrpc:"2.0",id:1,method:"eth_getBlockByNumber",params:["latest",true]})});
+      const jj=await rr.json();if(!rr.ok||jj.error||!jj.result)throw Error(jj.error?.message||"HTTP "+rr.status);
+      block=jj.result;break;
+     }catch(e){lastError=e.message}}
+     if(!block)throw Error("Blockscout "+first.message+"; RPC "+lastError);
+     for(const tx of (block.transactions||[])){const eth=Number(BigInt(tx.value||"0x0"))/1e18;if(eth>=100){add("Ethereum","ETH",eth,tx.hash,"تحويل في أحدث كتلة؛ القيمة الأصلية فقط",parseInt(block.timestamp,16)*1000);found++}}
+    }
+    sources.push("ETH "+provider+": OK · "+found+" large transfers");
+    checks.ETH={ok:true,provider,largeTransfers:found,threshold:"100 ETH"};
+   }catch(e){sources.push("ETH unavailable: "+e.message);checks.ETH={ok:false,error:e.message}}
+   // Solana: public RPC latest confirmed block; native SystemProgram transfers only.
+   try{
+    const rpc=env.SOLANA_RPC_URL||"https://api.mainnet-beta.solana.com";
+    const call=async(method,params)=>{const r=await fetch(rpc,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({jsonrpc:"2.0",id:1,method,params})});const j=await r.json();if(!r.ok||j.error)throw Error(j.error?.message||"HTTP "+r.status);return j.result};
+    const slot=await call("getSlot",[{commitment:"confirmed"}]);
+    const block=await call("getBlock",[slot,{encoding:"jsonParsed",transactionDetails:"full",rewards:false,commitment:"confirmed",maxSupportedTransactionVersion:0}]);
+    let found=0,scanned=0;
+    for(const tx of (block?.transactions||[])){scanned++;const sig=tx.transaction?.signatures?.[0];for(const ix of (tx.transaction?.message?.instructions||[])){const parsed=ix.parsed;if(ix.program==="system"&&parsed?.type==="transfer"){const sol=Number(parsed.info?.lamports||0)/1e9;if(sol>=1000){add("Solana","SOL",sol,sig,"تحويل SOL أصلي في أحدث كتلة؛ لا يحدد هوية المالك",Number(block.blockTime||0)*1000);found++}}}}
+    sources.push("SOL public RPC: OK · "+found+" large native transfers in latest block");
+    checks.SOL={ok:true,provider:env.SOLANA_RPC_URL?"configured RPC":"public Solana RPC",slot,scannedTransactions:scanned,largeTransfers:found,threshold:"1,000 SOL native transfers only"};
+   }catch(e){sources.push("SOL unavailable: "+e.message);checks.SOL={ok:false,error:e.message}}
+   return json({items:items.sort((a,b)=>Number(b.amount)-Number(a.amount)).slice(0,50),sources,checks,generatedAt:new Date().toISOString(),limitations:["BTC amount is gross transaction outputs and may include change.","ETH scans the latest block only on RPC fallback.","SOL scans one latest confirmed block and native SOL transfers only; SPL token transfers are not included.","Large transfers do not prove exchange inflows/outflows, buying, selling, or whale identity."]});
   }
   if(url.pathname==="/chat"&&request.method==="POST"){
    if(!env.OPENAI_API_KEY)return json({error:"OPENAI_API_KEY secret is not configured in Cloudflare Worker."},503);
