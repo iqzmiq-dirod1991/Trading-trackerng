@@ -9,7 +9,7 @@ export default {
    const allowed=new Set(["ticker/24hr","klines","depth","aggTrades"]);
    const endpoint=url.pathname.slice("/market/api/v3/".length);
    if(!allowed.has(endpoint))return json({error:"Market endpoint is not allowed"},404);
-   const upstreamUrl=new URL("https://api.binance.com/api/v3/"+endpoint);
+   const upstreamUrl=new URL("https://data-api.binance.vision/api/v3/"+endpoint);
    for(const [key,value] of url.searchParams)upstreamUrl.searchParams.set(key,value);
    try{
     const upstream=await fetch(upstreamUrl.toString(),{headers:{"Accept":"application/json"}});
