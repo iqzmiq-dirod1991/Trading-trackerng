@@ -6,22 +6,47 @@ export default {
   if(request.method==="OPTIONS")return new Response(null,{headers:cors});
   if(url.pathname==="/health")return json({ok:true,service:"Crypto Flow Central Bridge",routes:["/market/api/v3/ticker/24hr","/market/api/v3/klines","/market/api/v3/depth","/market/api/v3/aggTrades","/whales","/chat"]});
   if(url.pathname.startsWith("/market/api/v3/")&&request.method==="GET"){
-   const allowed=new Set(["ticker/24hr","klines","depth","aggTrades"]);
    const endpoint=url.pathname.slice("/market/api/v3/".length);
+   const allowed=new Set(["ticker/24hr","klines","depth","aggTrades"]);
    if(!allowed.has(endpoint))return json({error:"Market endpoint is not allowed"},404);
-   const hosts=["https://api1.binance.com","https://api2.binance.com","https://api3.binance.com","https://api4.binance.com","https://data-api.binance.vision"];
-   const attempts=[];
-   for(const host of hosts){
-    const upstreamUrl=new URL(host+"/api/v3/"+endpoint);
-    for(const [key,value] of url.searchParams)upstreamUrl.searchParams.set(key,value);
-    try{
-     const upstream=await fetch(upstreamUrl.toString(),{headers:{"Accept":"application/json","User-Agent":"Mozilla/5.0 Crypto-Flow-Bridge/1.0"},cf:{cacheTtl:0,cacheEverything:false}});
-     const body=await upstream.text();
-     attempts.push({host,status:upstream.status});
-     if(upstream.ok)return new Response(body,{status:upstream.status,headers:{...cors,"Content-Type":"application/json; charset=utf-8","Cache-Control":"no-store","X-Crypto-Flow-Bridge":"binance-spot"}});
-    }catch(error){attempts.push({host,error:error.message});}
+   const rawSymbol=(url.searchParams.get("symbol")||"BTCUSDT").toUpperCase();
+   const instId=rawSymbol.includes("-")?rawSymbol:rawSymbol.endsWith("USDT")?rawSymbol.slice(0,-4)+"-USDT":rawSymbol.endsWith("USDC")?rawSymbol.slice(0,-4)+"-USDC":rawSymbol;
+   const params=new URLSearchParams({instId});
+   let path="/api/v5/market/ticker";
+   if(endpoint==="klines"){
+    path="/api/v5/market/candles";
+    params.set("bar",url.searchParams.get("interval")||"1m");
+    params.set("limit",String(Math.min(Number(url.searchParams.get("limit")||"100"),300)));
+    for(const key of ["after","before"])if(url.searchParams.has(key))params.set(key,url.searchParams.get(key));
+   }else if(endpoint==="depth"){
+    path="/api/v5/market/books";
+    params.set("sz",String(Math.min(Number(url.searchParams.get("limit")||"100"),400)));
+   }else if(endpoint==="aggTrades"){
+    path="/api/v5/market/trades";
+    params.set("limit",String(Math.min(Number(url.searchParams.get("limit")||"100"),500)));
    }
-   return json({error:"All Binance market endpoints rejected or failed the request",attempts},502);
+   try{
+    const upstream=await fetch("https://www.okx.com"+path+"?"+params.toString(),{headers:{"Accept":"application/json","User-Agent":"Mozilla/5.0 Crypto-Flow-Bridge/1.0"},cf:{cacheTtl:0,cacheEverything:false}});
+    const payload=await upstream.json();
+    if(!upstream.ok||payload.code!=="0")return json({error:"OKX market source rejected the request",providerStatus:upstream.status,providerCode:payload.code,providerMessage:payload.msg||"Unknown provider error",instrument:instId},502);
+    const rows=payload.data||[];
+    const now=Date.now();
+    let result;
+    if(endpoint==="ticker/24hr"){
+     const t=rows[0];
+     if(!t)return json({error:"No ticker data returned by OKX",instrument:instId},404);
+     const last=Number(t.last),open=Number(t.open24h),change=last-open;
+     result={symbol:rawSymbol,priceChange:change.toFixed(8),priceChangePercent:(open?change/open*100:0).toFixed(8),weightedAvgPrice:t.sodUtc0||t.open24h,prevClosePrice:t.open24h,lastPrice:t.last,lastQty:t.lastSz,bidPrice:t.bidPx,bidQty:t.bidSz,askPrice:t.askPx,askQty:t.askSz,openPrice:t.open24h,highPrice:t.high24h,lowPrice:t.low24h,volume:t.vol24h,quoteVolume:t.volCcy24h,openTime:now-86400000,closeTime:now,firstId:0,lastId:0,count:0};
+    }else if(endpoint==="klines"){
+     result=rows.slice().reverse().map(k=>[Number(k[0]),k[1],k[2],k[3],k[4],k[5],Number(k[0])+59999,k[7]||k[6],0,k[5],k[7]||k[6],"0"]);
+    }else if(endpoint==="depth"){
+     const book=rows[0]||{};
+     result={lastUpdateId:Number(book.ts||now),bids:(book.bids||[]).map(x=>[x[0],x[1]]),asks:(book.asks||[]).map(x=>[x[0],x[1]]),E:Number(book.ts||now),T:Number(book.ts||now)};
+    }else{
+     result=rows.slice().reverse().map(t=>({a:Number(t.tradeId),p:t.px,q:t.sz,f:Number(t.tradeId),l:Number(t.tradeId),T:Number(t.ts),m:t.side==="sell",M:true}));
+    }
+    return new Response(JSON.stringify(result),{status:200,headers:{...cors,"Content-Type":"application/json; charset=utf-8","Cache-Control":"no-store","X-Crypto-Flow-Bridge":"okx"}});
+   }catch(error){return json({error:"OKX market source unavailable",detail:error.message,instrument:instId},502)}
   }
 
   if(url.pathname==="/whales"&&request.method==="GET"){
