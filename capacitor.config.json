@@ -1,8 +1,0 @@
-{
-  "appId": "com.cryptoflow.market",
-  "appName": "Crypto Flow",
-  "webDir": "www",
-  "server": {
-    "androidScheme": "https"
-  }
-}
