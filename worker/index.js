@@ -33,7 +33,7 @@ export default {
       const last=Number(t.last),open=Number(t.open24h),change=last-open;
       result={symbol:rawSymbol,priceChange:change.toFixed(8),priceChangePercent:(open?change/open*100:0).toFixed(8),weightedAvgPrice:t.open24h,prevClosePrice:t.open24h,lastPrice:t.last,lastQty:t.lastSz,bidPrice:t.bidPx,bidQty:t.bidSz,askPrice:t.askPx,askQty:t.askSz,openPrice:t.open24h,highPrice:t.high24h,lowPrice:t.low24h,volume:t.vol24h,quoteVolume:t.volCcy24h,openTime:now-86400000,closeTime:now,firstId:0,lastId:0,count:0};
      }else if(endpoint==="klines"){
-      result=rows.slice().reverse().map(k=>[Number(k[0]),k[1],k[2],k[3],k[4],k[5],Number(k[0])+59999,k[7]||k[6],0,k[5],k[7]||k[6],"0"]);
+      result=rows.slice().reverse().map(k=>[Number(k[0]),k[1],k[2],k[3],k[4],k[5],Number(k[0])+59999,k[7]||k[6],0,k[5],"0","0"]);
      }else if(endpoint==="depth"){
       const b=rows[0]||{};result={lastUpdateId:Number(b.ts||now),bids:(b.bids||[]).map(x=>[x[0],x[1]]),asks:(b.asks||[]).map(x=>[x[0],x[1]]),E:Number(b.ts||now),T:Number(b.ts||now)};
      }else{
@@ -62,7 +62,7 @@ export default {
      const last=Number(t.lastPrice),change=Number(t.price24hPcnt)*100;
      result={symbol:rawSymbol,priceChange:(last-Number(t.prevPrice24h)).toFixed(8),priceChangePercent:change.toFixed(8),weightedAvgPrice:t.prevPrice24h,prevClosePrice:t.prevPrice24h,lastPrice:t.lastPrice,lastQty:t.lastSize,bidPrice:t.bid1Price,bidQty:t.bid1Size,askPrice:t.ask1Price,askQty:t.ask1Size,openPrice:t.prevPrice24h,highPrice:t.highPrice24h,lowPrice:t.lowPrice24h,volume:t.volume24h,quoteVolume:t.turnover24h,openTime:now-86400000,closeTime:now,firstId:0,lastId:0,count:0};
     }else if(endpoint==="klines"){
-     result=rows.slice().reverse().map(k=>[Number(k[0]),k[1],k[2],k[3],k[4],k[5],Number(k[0])+59999,k[6]||"0",0,k[5],k[6]||"0","0"]);
+     result=rows.slice().reverse().map(k=>[Number(k[0]),k[1],k[2],k[3],k[4],k[5],Number(k[0])+59999,k[6]||"0",0,k[5],"0","0"]);
     }else if(endpoint==="depth"){
      const b=bp.result||{};result={lastUpdateId:Number(b.ts||now),bids:(b.b||[]).map(x=>[x[0],x[1]]),asks:(b.a||[]).map(x=>[x[0],x[1]]),E:Number(b.ts||now),T:Number(b.ts||now)};
     }else{
