@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#101827">
+  <meta name="description" content="متابعة صفقات التداول الفوري وحساب متوسط التكلفة والربح الصافي">
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="stylesheet" href="./style.css">
+  <title>Trading Tracker</title>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand"><span class="brand-mark">T</span><div><strong>Trading Tracker</strong><small>إدارة تداول Spot</small></div></div>
+    <div class="top-actions"><span class="local-status"><i></i> حفظ محلي</span><button id="backupBtn" class="btn btn-ghost">نسخة احتياطية</button></div>
+  </header>
+  <main class="container">
+    <section class="page-heading"><div><p class="eyebrow">لوحة التحكم</p><h1>ملخص المحفظة</h1><p class="muted">أدخل صفقاتك يدوياً وتابع تكلفتك وأرباحك الفعلية.</p></div><button id="addTradeShortcut" class="btn btn-primary">＋ تسجيل صفقة</button></section>
+    <section class="summary-grid">
+      <article class="metric"><span>الرصيد النقدي</span><strong id="cashBalance">0.00 USDT</strong><small>بعد العمليات المنفذة فقط</small></article>
+      <article class="metric"><span>تكلفة المراكز المفتوحة</span><strong id="openCost">0.00 USDT</strong><small>تشمل عمولات الشراء</small></article>
+      <article class="metric"><span>الربح المحقق الصافي</span><strong id="realizedPnl">0.00 USDT</strong><small>بعد عمولات البيع</small></article>
+      <article class="metric"><span>قيمة الأصول المقدّرة</span><strong id="marketValue">—</strong><small>تُحسب عند إدخال الأسعار الحالية</small></article>
+    </section>
+    <section class="panel">
+      <div class="section-head"><div><h2>إضافة عملية</h2><p class="muted">العملية تُسجّل منفذة فور الحفظ.</p></div></div>
+      <form id="tradeForm" class="form-grid">
+        <label>نوع العملية<select id="tradeSide"><option value="buy">شراء</option><option value="sell">بيع</option></select></label>
+        <label>العملة / الرمز<input id="tradeSymbol" required maxlength="15" placeholder="SOL" autocomplete="off"></label>
+        <label>سعر الوحدة (USDT)<input id="tradePrice" type="number" min="0.00000001" step="any" required placeholder="100"></label>
+        <label>الكمية<input id="tradeQty" type="number" min="0.00000001" step="any" required placeholder="1"></label>
+        <label>العمولة (%)<input id="tradeFee" type="number" min="0" max="10" step="0.0001" value="0.1" required></label>
+        <label>التاريخ والوقت<input id="tradeDate" type="datetime-local" required></label>
+        <label class="wide">ملاحظات (اختياري)<input id="tradeNote" maxlength="160" placeholder="سبب الدخول أو ملاحظة"></label>
+        <div class="form-footer"><span id="tradePreview" class="muted">أدخل السعر والكمية لعرض ملخص العملية.</span><button class="btn btn-primary" type="submit">حفظ العملية</button></div>
+      </form>
+      <div id="formMessage" class="message" role="status"></div>
+    </section>
+    <section class="panel">
+      <div class="section-head"><div><h2>الأصول المفتوحة</h2><p class="muted">متوسط التكلفة يُحدّث عند الشراء ولا يتغير بسبب البيع الجزئي.</p></div><button id="exportCsvBtn" class="btn btn-ghost">تصدير CSV</button></div>
+      <div class="table-wrap"><table><thead><tr><th>الأصل</th><th>الكمية</th><th>متوسط التكلفة</th><th>إجمالي التكلفة</th><th>السعر الحالي</th><th>قيمة السوق</th><th>غير المحقق</th><th></th></tr></thead><tbody id="assetsBody"><tr><td colspan="8" class="empty">لا توجد مراكز مفتوحة حالياً.</td></tr></tbody></table></div>
+    </section>
+    <section class="panel">
+      <div class="section-head"><div><h2>الأوامر المعلقة</h2><p class="muted">لا تؤثر في الرصيد أو المراكز إلا بعد تحويلها إلى عملية منفذة.</p></div></div>
+      <form id="orderForm" class="inline-form">
+        <select id="orderSide" aria-label="نوع الأمر"><option value="buy">شراء</option><option value="sell">بيع</option></select>
+        <input id="orderSymbol" required maxlength="15" placeholder="العملة مثل SOL">
+        <input id="orderPrice" type="number" min="0.00000001" step="any" required placeholder="السعر">
+        <input id="orderQty" type="number" min="0.00000001" step="any" required placeholder="الكمية">
+        <button class="btn btn-secondary" type="submit">إضافة أمر</button>
+      </form>
+      <div id="ordersList" class="orders-list"><p class="empty">لا توجد أوامر معلقة.</p></div>
+    </section>
+    <section class="panel">
+      <div class="section-head"><div><h2>حركة الرصيد</h2><p class="muted">سجّل الإيداعات والسحوبات حتى يكون الرصيد النقدي دقيقاً.</p></div></div>
+      <form id="cashForm" class="inline-form cash-form">
+        <select id="cashType" aria-label="نوع حركة الرصيد"><option value="deposit">إيداع</option><option value="withdraw">سحب</option></select>
+        <input id="cashAmount" type="number" min="0.01" step="any" required placeholder="المبلغ USDT">
+        <input id="cashNote" maxlength="100" placeholder="ملاحظة (اختياري)">
+        <button class="btn btn-secondary" type="submit">تسجيل الحركة</button>
+      </form>
+    </section>
+    <section class="panel">
+      <div class="section-head"><div><h2>سجل العمليات</h2><p class="muted">كل الأرقام بالدولار USDT ما لم يُذكر غير ذلك.</p></div><button id="resetBtn" class="btn btn-danger-ghost">مسح بيانات التطبيق</button></div>
+      <div class="table-wrap"><table><thead><tr><th>التاريخ</th><th>النوع</th><th>الأصل</th><th>السعر</th><th>الكمية</th><th>العمولة</th><th>الإجمالي / الصافي</th><th>الربح المحقق</th></tr></thead><tbody id="historyBody"><tr><td colspan="8" class="empty">لا توجد عمليات مسجلة.</td></tr></tbody></table></div>
+    </section>
+    <footer>Trading Tracker · الإصدار التجريبي 0.1 · البيانات محفوظة على هذا الجهاز فقط.</footer>
+  </main>
+  <input id="restoreInput" type="file" accept="application/json" hidden>
+  <script src="./app.js" defer></script>
+</body>
+</html>
